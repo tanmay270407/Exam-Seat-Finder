@@ -11,7 +11,7 @@
     <meta property="og:title" content="Exam Seat Finder | University Examination Portal" />
     <meta property="og:description" content="Find your examination room number, seat number, and exam schedule instantly using your admission number only." />
     <meta property="og:site_name" content="Exam Seat Finder" />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="Exam Seat Finder | University Examination Portal" />
     <meta name="twitter:description" content="Find your examination room number, seat number, and exam schedule instantly using your admission number only." />
     <script type="application/ld+json">
@@ -40,8 +40,15 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
     <script>
-      // Gracefully neutralize dev-server HMR WebSocket connections in Cloud Run preview proxy
+      // Gracefully neutralize dev-server HMR WebSocket connections in local dev & Cloud Run preview proxy only
       (function () {
+        var host = window.location.hostname || '';
+        var isPreviewOrLocal =
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
+          host.slice(-8) === '.run.app';
+        if (!isPreviewOrLocal) return;
+
         var origError = console.error;
         console.error = function () {
           var allArgs = '';
@@ -105,22 +112,21 @@
           window.WebSocket.CLOSING = 2;
           window.WebSocket.CLOSED = 3;
         }
+        window.addEventListener('unhandledrejection', function (e) {
+          var msg = e && (e.reason ? (e.reason.message || e.reason.stack || String(e.reason)) : String(e));
+          if (msg && (msg.indexOf('WebSocket') !== -1 || msg.indexOf('closed without opened') !== -1 || msg.indexOf('vite') !== -1)) {
+            if (e.preventDefault) e.preventDefault();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+          }
+        });
+        window.addEventListener('error', function (e) {
+          var msg = e && (e.message || (e.error && (e.error.message || e.error.stack)) || String(e));
+          if (msg && (msg.indexOf('WebSocket') !== -1 || msg.indexOf('closed without opened') !== -1 || msg.indexOf('vite') !== -1)) {
+            if (e.preventDefault) e.preventDefault();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+          }
+        }, true);
       })();
-
-      window.addEventListener('unhandledrejection', function (e) {
-        var msg = e && (e.reason ? (e.reason.message || e.reason.stack || String(e.reason)) : String(e));
-        if (msg && (msg.indexOf('WebSocket') !== -1 || msg.indexOf('closed without opened') !== -1 || msg.indexOf('vite') !== -1)) {
-          if (e.preventDefault) e.preventDefault();
-          if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-        }
-      });
-      window.addEventListener('error', function (e) {
-        var msg = e && (e.message || (e.error && (e.error.message || e.error.stack)) || String(e));
-        if (msg && (msg.indexOf('WebSocket') !== -1 || msg.indexOf('closed without opened') !== -1 || msg.indexOf('vite') !== -1)) {
-          if (e.preventDefault) e.preventDefault();
-          if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-        }
-      }, true);
     </script>
     <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4993492005104720"
     crossorigin="anonymous"></script>

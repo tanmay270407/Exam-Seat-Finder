@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   GraduationCap,
   Search,
@@ -22,19 +22,68 @@ import {
   CheckCircle2,
   Loader2,
   ShieldAlert,
-  ChevronDown
+  ChevronDown,
+  Menu
 } from 'lucide-react';
 import { Analytics } from '@vercel/analytics/react';
 import { supabase, isKeyMaskedWithBullets } from './supabase';
 import { PrivacyPolicy } from './pages/PrivacyPolicy';
 import { TermsAndConditions } from './pages/TermsAndConditions';
+import { About } from './pages/About';
+import { HowItWorks } from './pages/HowItWorks';
+import { Faq } from './pages/Faq';
+import { Contact } from './pages/Contact';
+
+const SITE_BASE_URL = 'https://www.examseatfinder.online';
+
+function normalizeRoutePath(pathname: string): string {
+  if (!pathname || pathname === '/') return '/';
+  const cleaned = pathname.replace(/\/+$/, '');
+  return cleaned || '/';
+}
+
+const ROUTE_META: Record<string, { title: string; description: string }> = {
+  '/': {
+    title: 'Exam Seat Finder | University Examination Portal',
+    description:
+      'Find your examination room number, seat number, and exam schedule instantly using your admission number only.',
+  },
+  '/about': {
+    title: 'About Us | Exam Seat Finder',
+    description:
+      'Learn how Exam Seat Finder simplifies examination room and seat number lookup for university students using their admission number.',
+  },
+  '/how-it-works': {
+    title: 'How It Works | Exam Seat Finder',
+    description:
+      'Step-by-step guide to finding your examination room, seat number, course code, and shift timing on Exam Seat Finder.',
+  },
+  '/faq': {
+    title: 'Frequently Asked Questions | Exam Seat Finder',
+    description:
+      'Answers to common student questions about admission number search, missing records, verifying exam details, and reporting issues.',
+  },
+  '/contact': {
+    title: 'Contact Us | Exam Seat Finder',
+    description:
+      'Contact the Exam Seat Finder support team via email or submit feedback and seating issue reports.',
+  },
+  '/privacy-policy': {
+    title: 'Privacy Policy | Exam Seat Finder',
+    description:
+      'Read how Exam Seat Finder processes admission number lookups, feedback submissions, cookies, and Google AdSense disclosures.',
+  },
+  '/terms-and-conditions': {
+    title: 'Terms & Conditions | Exam Seat Finder',
+    description:
+      'Review the terms of use, student responsibilities, seating accuracy disclaimers, and permitted usage guidelines for Exam Seat Finder.',
+  },
+};
 
 interface ExamRecord {
   id: string | number;
   admission_number: string;
   student_name: string;
-  program?: string;
-  semester?: string;
   subject_code?: string;
   room_number: string;
   seat_number: string;
@@ -153,7 +202,9 @@ function isCourseCodeToken(token: string): boolean {
   if (INVALID_COURSE_CODE_WORDS.has(clean.toUpperCase())) return false;
   if (!/[0-9]/.test(clean) || !/[A-Za-z]/.test(clean)) return false;
   if (/^\d{4}[-–/]\d{2,4}$/.test(clean)) return false;
-  if (/^(?:SEC|SEM)[-_]?\d+$/i.test(clean)) return false;
+  if (/^(?:SEC|SECTION|SEM|SEMESTER|BATCH|ROOM|YEAR|PART|GROUP|GRP|SLOT|SHIFT)[-_]?[A-Z0-9]+$/i.test(clean)) {
+    return false;
+  }
   return true;
 }
 
@@ -201,6 +252,11 @@ function extractCourseCode(examName?: string | null): string | undefined {
     }
   }
 
+  // Case 5: Standalone non-digit exam names (e.g. VIVA, PROJECT, SEMINAR)
+  if (!raw.includes('|') && !/\s/.test(raw) && !INVALID_COURSE_CODE_WORDS.has(raw.toUpperCase())) {
+    return cleanCourseCodeBleed(raw);
+  }
+
   return undefined;
 }
 
@@ -229,8 +285,6 @@ function normalizeExamRecord(raw: any): ExamRecord {
     id: raw.id,
     admission_number: (raw.admission_number || '').toString().trim(),
     student_name: (raw.student_name || '').toString().trim(),
-    program: raw.program ? String(raw.program).trim() : undefined,
-    semester: raw.semester ? String(raw.semester).trim() : undefined,
     subject_code: extractCourseCode(examName) || undefined,
     room_number: room,
     seat_number: seat,
@@ -307,10 +361,23 @@ function parseExamDateParts(dateStr: string | null | undefined): { year: number;
     return { year, month: p2, day: p1 };
   }
 
-  // 4. Fallback to Date constructor
+  // 4. Fallback to Date constructor evaluated in Asia/Kolkata (IST)
   const d = new Date(clean);
   if (!isNaN(d.getTime())) {
-    return { year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() };
+    const istParts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+    }).formatToParts(d);
+    const getPart = (type: string) =>
+      parseInt(istParts.find((p) => p.type === type)?.value || '0', 10);
+    const year = getPart('year');
+    const month = getPart('month');
+    const day = getPart('day');
+    if (year && month && day) {
+      return { year, month, day };
+    }
   }
 
   return null;
@@ -440,9 +507,12 @@ function deduplicateExamRecords<T extends ExamRecord>(records: T[]): T[] {
       continue;
     }
 
-    // 3. Same seat allocation on the same date and shift
-    // A student cannot be assigned to the exact same room & seat twice in the same shift on the same day.
-    const seatExamKey = (cRoom && cSeat) ? `${cAdmission}|${cDate}|${cShiftKey}|${cRoom}|${cSeat}` : null;
+    // 3. Same seat allocation on the same date and shift (skip placeholder 'TBA' room/seat values)
+    const hasConcreteRoomAndSeat =
+      Boolean(cRoom) && Boolean(cSeat) && cRoom !== 'tba' && cSeat !== 'tba';
+    const seatExamKey = hasConcreteRoomAndSeat
+      ? `${cAdmission}|${cDate}|${cShiftKey}|${cRoom}|${cSeat}`
+      : null;
     if (seatExamKey && seenSeatExam.has(seatExamKey)) {
       continue;
     }
@@ -478,9 +548,6 @@ function sortExamsByDateTimeIST(rawRecords: ExamRecord[]): ExamRecord[] {
     year: 'numeric',
     month: 'numeric',
     day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-    hour12: false
   });
   const istParts = istFormatter.formatToParts(now);
   const getISTPart = (type: string) => parseInt(istParts.find((p) => p.type === type)?.value || '0', 10);
@@ -519,36 +586,30 @@ function sortExamsByDateTimeIST(rawRecords: ExamRecord[]): ExamRecord[] {
     if (examDateStr < istTodayStr) {
       // Past calendar date in IST -> fully completed
       isUpcoming = false;
-      const sh = timing ? timing.start.hour : 9;
-      const sm = timing ? timing.start.minute : 30;
-      const eh = timing ? timing.end.hour : 11;
-      const em = timing ? timing.end.minute : 0;
+      const sh = timing ? timing.start.hour : 0;
+      const sm = timing ? timing.start.minute : 0;
+      const eh = timing ? timing.end.hour : 23;
+      const em = timing ? timing.end.minute : 59;
       startTime = createISTDate(dateParts.year, dateParts.month, dateParts.day, sh, sm);
       endTime = createISTDate(dateParts.year, dateParts.month, dateParts.day, eh, em);
     } else if (examDateStr > istTodayStr) {
       // Future calendar date in IST -> fully upcoming
       isUpcoming = true;
-      const sh = timing ? timing.start.hour : 9;
-      const sm = timing ? timing.start.minute : 30;
-      const eh = timing ? timing.end.hour : 11;
-      const em = timing ? timing.end.minute : 0;
+      const sh = timing ? timing.start.hour : 0;
+      const sm = timing ? timing.start.minute : 0;
+      const eh = timing ? timing.end.hour : 23;
+      const em = timing ? timing.end.minute : 59;
       startTime = createISTDate(dateParts.year, dateParts.month, dateParts.day, sh, sm);
       endTime = createISTDate(dateParts.year, dateParts.month, dateParts.day, eh, em);
     } else {
-      // Today in IST -> compare against exact end time
-      if (timing) {
-        startTime = createISTDate(dateParts.year, dateParts.month, dateParts.day, timing.start.hour, timing.start.minute);
-        endTime = createISTDate(dateParts.year, dateParts.month, dateParts.day, timing.end.hour, timing.end.minute);
-        isUpcoming = now.getTime() <= endTime.getTime();
-      } else {
-        const sh = 9;
-        const sm = 30;
-        const eh = 11;
-        const em = 0;
-        startTime = createISTDate(dateParts.year, dateParts.month, dateParts.day, sh, sm);
-        endTime = createISTDate(dateParts.year, dateParts.month, dateParts.day, eh, em);
-        isUpcoming = now.getTime() <= endTime.getTime();
-      }
+      // Today in IST -> compare against exact end time (or end of day if timing unknown)
+      const sh = timing ? timing.start.hour : 0;
+      const sm = timing ? timing.start.minute : 0;
+      const eh = timing ? timing.end.hour : 23;
+      const em = timing ? timing.end.minute : 59;
+      startTime = createISTDate(dateParts.year, dateParts.month, dateParts.day, sh, sm);
+      endTime = createISTDate(dateParts.year, dateParts.month, dateParts.day, eh, em);
+      isUpcoming = now.getTime() <= endTime.getTime();
     }
 
     const item: EnrichedExam = {
@@ -604,30 +665,80 @@ export default function App() {
   const [searched, setSearched] = useState(false);
   const [isPastExamsExpanded, setIsPastExamsExpanded] = useState(false);
 
-  // Path Routing State for /, /privacy-policy, /terms-and-conditions
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  // Path Routing State for /, /about, /how-it-works, /faq, /contact, /privacy-policy, /terms-and-conditions
   const [currentPath, setCurrentPath] = useState<string>(() => {
     if (typeof window !== 'undefined') {
-      return window.location.pathname || '/';
+      return normalizeRoutePath(window.location.pathname || '/');
     }
     return '/';
   });
 
   useEffect(() => {
     const handlePopState = () => {
-      setCurrentPath(window.location.pathname || '/');
+      const nextPath = normalizeRoutePath(window.location.pathname || '/');
+      if (nextPath === '/') {
+        setSearched(false);
+        setRecords(null);
+        setError(null);
+        setIsPastExamsExpanded(false);
+      }
+      setIsMobileMenuOpen(false);
+      setCurrentPath(nextPath);
+      window.scrollTo({ top: 0, behavior: 'auto' });
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const navigateTo = (path: string) => {
-    if (typeof window !== 'undefined') {
-      window.history.pushState(null, '', path);
-      setCurrentPath(path);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      if (path === '/') {
-        document.title = 'Exam Seat Finder | University Examination Portal';
+  // Synchronize page title, meta description, canonical URL, and social tags per route
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const meta = ROUTE_META[currentPath] || {
+      title: 'Page Not Found | Exam Seat Finder',
+      description: ROUTE_META['/'].description,
+    };
+    const canonicalUrl =
+      currentPath === '/' ? `${SITE_BASE_URL}/` : `${SITE_BASE_URL}${currentPath}`;
+
+    document.title = meta.title;
+
+    const setMetaContent = (selector: string, content: string) => {
+      const el = document.querySelector(selector);
+      if (el) {
+        el.setAttribute('content', content);
       }
+    };
+
+    setMetaContent('meta[name="description"]', meta.description);
+    setMetaContent('meta[property="og:title"]', meta.title);
+    setMetaContent('meta[property="og:description"]', meta.description);
+    setMetaContent('meta[property="og:url"]', canonicalUrl);
+    setMetaContent('meta[name="twitter:title"]', meta.title);
+    setMetaContent('meta[name="twitter:description"]', meta.description);
+
+    const canonicalLink = document.querySelector('link[rel="canonical"]');
+    if (canonicalLink) {
+      canonicalLink.setAttribute('href', canonicalUrl);
+    }
+  }, [currentPath]);
+
+  const navigateTo = (path: string) => {
+    const normalized = normalizeRoutePath(path);
+    setIsMobileMenuOpen(false);
+    if (normalized === '/') {
+      setSearched(false);
+      setRecords(null);
+      setError(null);
+      setIsPastExamsExpanded(false);
+    }
+    if (typeof window !== 'undefined') {
+      if (normalizeRoutePath(window.location.pathname) !== normalized) {
+        window.history.pushState(null, '', normalized);
+      }
+      setCurrentPath(normalized);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
@@ -646,29 +757,20 @@ export default function App() {
   // Disclaimer Modal State
   const [isDisclaimerOpen, setIsDisclaimerOpen] = useState(false);
 
-  // Close modals on Escape key
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (isDisclaimerOpen) {
-          setIsDisclaimerOpen(false);
-        } else if (isFeedbackOpen && !submittingFeedback) {
-          setIsFeedbackOpen(false);
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isFeedbackOpen, isDisclaimerOpen, submittingFeedback]);
+  // Modal Accessibility Refs
+  const disclaimerModalRef = useRef<HTMLDivElement | null>(null);
+  const feedbackModalRef = useRef<HTMLDivElement | null>(null);
+  const lastFocusedElementRef = useRef<HTMLElement | null>(null);
 
-  const handleOpenFeedback = () => {
-    setIsFeedbackOpen(true);
-    setFeedbackError(null);
+  const handleOpenDisclaimer = () => {
+    if (typeof document !== 'undefined') {
+      lastFocusedElementRef.current = document.activeElement as HTMLElement | null;
+    }
+    setIsDisclaimerOpen(true);
   };
 
-  const handleCloseFeedback = () => {
-    if (submittingFeedback) return;
-    setIsFeedbackOpen(false);
+  const handleCloseDisclaimer = () => {
+    setIsDisclaimerOpen(false);
   };
 
   const handleResetFeedbackForm = () => {
@@ -681,6 +783,97 @@ export default function App() {
     setFeedbackError(null);
     setFeedbackSuccess(false);
   };
+
+  const handleOpenFeedback = () => {
+    if (typeof document !== 'undefined') {
+      lastFocusedElementRef.current = document.activeElement as HTMLElement | null;
+    }
+    if (feedbackSuccess) {
+      handleResetFeedbackForm();
+    } else {
+      setFeedbackError(null);
+    }
+    setIsFeedbackOpen(true);
+  };
+
+  const handleCloseFeedback = () => {
+    if (submittingFeedback) return;
+    setIsFeedbackOpen(false);
+    if (feedbackSuccess) {
+      handleResetFeedbackForm();
+    }
+  };
+
+  // Modal keyboard focus trap, Escape handling, body scroll lock & focus restoration
+  useEffect(() => {
+    const activeModalEl = isDisclaimerOpen
+      ? disclaimerModalRef.current
+      : isFeedbackOpen
+      ? feedbackModalRef.current
+      : null;
+
+    if (!activeModalEl) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const getFocusableElements = () =>
+      Array.from(
+        activeModalEl.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((el) => el.offsetParent !== null);
+
+    const focusTimer = window.setTimeout(() => {
+      const focusables = getFocusableElements();
+      if (focusables.length > 0) {
+        focusables[0].focus();
+      } else {
+        activeModalEl.focus();
+      }
+    }, 0);
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isDisclaimerOpen) {
+          handleCloseDisclaimer();
+        } else if (isFeedbackOpen && !submittingFeedback) {
+          handleCloseFeedback();
+        }
+        return;
+      }
+
+      if (e.key === 'Tab') {
+        const focusables = getFocusableElements();
+        if (focusables.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const firstEl = focusables[0];
+        const lastEl = focusables[focusables.length - 1];
+        if (e.shiftKey) {
+          if (document.activeElement === firstEl || !activeModalEl.contains(document.activeElement)) {
+            e.preventDefault();
+            lastEl.focus();
+          }
+        } else if (document.activeElement === lastEl || !activeModalEl.contains(document.activeElement)) {
+          e.preventDefault();
+          firstEl.focus();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = prevOverflow;
+      const targetToRestore = lastFocusedElementRef.current;
+      if (targetToRestore && typeof targetToRestore.focus === 'function') {
+        window.setTimeout(() => targetToRestore.focus(), 0);
+      }
+    };
+  }, [isFeedbackOpen, isDisclaimerOpen, submittingFeedback]);
 
   const handleSubmitFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -703,7 +896,7 @@ export default function App() {
       return;
     }
 
-    const trimmedEmail = feedbackEmail.trim();
+    const trimmedEmail = feedbackCategory === 'Report an Issue' ? feedbackEmail.trim() : '';
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     if (feedbackCategory === 'Report an Issue') {
@@ -715,14 +908,10 @@ export default function App() {
         setFeedbackError('Please enter a valid email address (e.g. name@example.com).');
         return;
       }
-    } else if (trimmedEmail && !emailRegex.test(trimmedEmail)) {
-      setFeedbackError('Please enter a valid email address or leave it blank.');
-      return;
     }
 
     const rawScriptUrl =
       (typeof import.meta !== 'undefined' && import.meta.env?.VITE_GOOGLE_SCRIPT_URL) ||
-      (typeof process !== 'undefined' && process.env?.VITE_GOOGLE_SCRIPT_URL) ||
       '';
     const scriptUrl = String(rawScriptUrl).trim();
 
@@ -746,7 +935,7 @@ export default function App() {
           category: feedbackCategory,
           comments: trimmedComments,
           name: feedbackName.trim() || null,
-          email: feedbackCategory === 'Report an Issue' ? trimmedEmail : (trimmedEmail || null),
+          email: feedbackCategory === 'Report an Issue' ? trimmedEmail : null,
         }),
         redirect: 'follow',
       });
@@ -822,11 +1011,12 @@ export default function App() {
       let lastErrorMessage = '';
 
       // Primary Strategy: Direct Supabase database query (fastest, most reliable, ~200ms)
+      const escapedAdmission = normalizedAdmission.replace(/[\\%_]/g, '\\$&');
       try {
         const { data: dbData, error: dbError } = await supabase
           .from('exam_seating')
           .select('id, admission_number, student_name, exam_name, exam_date, exam_time, room_no, seat_no')
-          .eq('admission_number', normalizedAdmission)
+          .ilike('admission_number', escapedAdmission)
           .abortSignal(searchAbortCtrl.signal);
 
         if (!dbError && Array.isArray(dbData)) {
@@ -1018,141 +1208,281 @@ export default function App() {
     );
   };
 
-  const studentProgram = records?.find((r) => r.program?.trim())?.program?.trim();
-  const studentSemester = records?.find((r) => r.semester?.trim())?.semester?.trim();
-  const programSemesterText = studentProgram && studentSemester
-    ? `${studentProgram} - ${studentSemester}`
-    : studentProgram || studentSemester || null;
-
   return (
     <div className="min-h-screen bg-[#eef2f7] text-slate-700 flex flex-col justify-between font-['Plus_Jakarta_Sans',sans-serif] selection:bg-indigo-600 selection:text-white">
       {/* Header */}
       <header className="w-full bg-[#eef2f7] border-b border-slate-200/70 sticky top-0 z-20 print:hidden">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => navigateTo('/')}
-            className="flex items-center gap-3 text-left focus:outline-none cursor-pointer group"
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              navigateTo('/');
+            }}
+            className="flex items-center gap-3 text-left focus:outline-none cursor-pointer group shrink-0"
             title="Exam Seat Finder Home"
           >
             <div className="w-10 h-10 rounded-2xl bg-[#eef2f7] shadow-[5px_5px_10px_#cbd5e1,-5px_-5px_10px_#ffffff] group-hover:shadow-[inset_2px_2px_4px_#cbd5e1,inset_-2px_-2px_4px_#ffffff] flex items-center justify-center text-indigo-600 shrink-0 transition-all">
               <GraduationCap className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-base font-bold text-slate-800 leading-tight group-hover:text-indigo-600 transition-colors">
+              <span className="text-base font-bold text-slate-800 leading-tight group-hover:text-indigo-600 transition-colors block">
                 Exam Seat Finder
-              </h1>
+              </span>
             </div>
-          </button>
+          </a>
 
-          {/* Feedback & Issue Reporting Button */}
-          <button
-            type="button"
-            onClick={handleOpenFeedback}
-            className="group flex items-center gap-2 sm:gap-2.5 px-3 py-2 sm:px-4 sm:py-2.5 rounded-2xl bg-[#eef2f7] shadow-[4px_4px_8px_#cbd5e1,-4px_-4px_8px_#ffffff] hover:shadow-[inset_2px_2px_4px_#cbd5e1,inset_-2px_-2px_4px_#ffffff] active:shadow-[inset_3px_3px_6px_#cbd5e1,inset_-3px_-3px_6px_#ffffff] border border-white/80 transition-all duration-200 text-slate-700 hover:text-indigo-600 cursor-pointer shrink-0"
-            title="Feedback & Issue Reporting"
-            aria-label="Feedback & Issue Reporting"
-          >
-            <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform shadow-[inset_1px_1px_2px_rgba(255,255,255,0.9)] shrink-0">
-              <MessageSquarePlus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </div>
-            <span className="text-xs sm:text-sm font-semibold tracking-tight whitespace-nowrap">
-              Feedback &amp; Issue Reporting
-            </span>
-          </button>
+          {/* Desktop Navigation Links */}
+          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-4 text-xs font-semibold">
+            {[
+              { label: 'Home', path: '/' },
+              { label: 'About Us', path: '/about' },
+              { label: 'How It Works', path: '/how-it-works' },
+              { label: 'FAQs', path: '/faq' },
+              { label: 'Contact', path: '/contact' },
+            ].map((item) => {
+              const isActive = currentPath === item.path;
+              return (
+                <a
+                  key={item.path}
+                  href={item.path}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateTo(item.path);
+                  }}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`transition-colors whitespace-nowrap px-1.5 py-1 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 ${
+                    isActive
+                      ? 'text-indigo-600 font-bold'
+                      : 'text-slate-600 hover:text-indigo-600'
+                  }`}
+                >
+                  {item.label}
+                </a>
+              );
+            })}
+          </nav>
+
+          {/* Feedback & Issue Reporting Button + Mobile Menu Toggle */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenFeedback}
+              className="group flex items-center gap-2 sm:gap-2.5 px-3 py-2 sm:px-4 sm:py-2.5 rounded-2xl bg-[#eef2f7] shadow-[4px_4px_8px_#cbd5e1,-4px_-4px_8px_#ffffff] hover:shadow-[inset_2px_2px_4px_#cbd5e1,inset_-2px_-2px_4px_#ffffff] active:shadow-[inset_3px_3px_6px_#cbd5e1,inset_-3px_-3px_6px_#ffffff] border border-white/80 transition-all duration-200 text-slate-700 hover:text-indigo-600 cursor-pointer shrink-0"
+              title="Feedback & Issue Reporting"
+              aria-label="Feedback & Issue Reporting"
+            >
+              <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform shadow-[inset_1px_1px_2px_rgba(255,255,255,0.9)] shrink-0">
+                <MessageSquarePlus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </div>
+              <span className="text-xs sm:text-sm font-semibold tracking-tight whitespace-nowrap">
+                Feedback &amp; Issue Reporting
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsMobileMenuOpen((prev) => !prev)}
+              aria-expanded={isMobileMenuOpen}
+              aria-controls="mobile-primary-nav"
+              aria-label={isMobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              className="md:hidden w-10 h-10 rounded-2xl bg-[#eef2f7] shadow-[4px_4px_8px_#cbd5e1,-4px_-4px_8px_#ffffff] hover:shadow-[inset_2px_2px_4px_#cbd5e1,inset_-2px_-2px_4px_#ffffff] border border-white/80 flex items-center justify-center text-slate-700 hover:text-indigo-600 transition-all cursor-pointer shrink-0"
+            >
+              {isMobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+            </button>
+          </div>
         </div>
+
+        {/* Mobile Navigation Drawer */}
+        {isMobileMenuOpen && (
+          <nav
+            id="mobile-primary-nav"
+            aria-label="Mobile navigation"
+            className="md:hidden border-t border-slate-200/70 bg-[#eef2f7] px-4 py-3 animate-fade-in"
+          >
+            <div className="max-w-4xl mx-auto grid grid-cols-2 gap-2">
+              {[
+                { label: 'Home', path: '/' },
+                { label: 'About Us', path: '/about' },
+                { label: 'How It Works', path: '/how-it-works' },
+                { label: 'FAQs', path: '/faq' },
+                { label: 'Contact', path: '/contact' },
+              ].map((item) => {
+                const isActive = currentPath === item.path;
+                return (
+                  <a
+                    key={item.path}
+                    href={item.path}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateTo(item.path);
+                    }}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`px-3 py-2 rounded-xl text-xs font-semibold transition-all text-center ${
+                      isActive
+                        ? 'bg-[#eef2f7] text-indigo-600 font-bold shadow-[inset_2px_2px_4px_#cbd5e1,inset_-2px_-2px_4px_#ffffff] border border-indigo-200/60'
+                        : 'bg-[#eef2f7] text-slate-600 hover:text-indigo-600 shadow-[3px_3px_6px_#cbd5e1,-3px_-3px_6px_#ffffff] border border-white/70'
+                    }`}
+                  >
+                    {item.label}
+                  </a>
+                );
+              })}
+            </div>
+          </nav>
+        )}
       </header>
 
       {/* Main Content */}
-      {currentPath === '/privacy-policy' ? (
+      {currentPath === '/about' ? (
+        <main className="flex-1 w-full">
+          <About
+            onBackToHome={() => navigateTo('/')}
+            onNavigate={navigateTo}
+            onOpenFeedback={handleOpenFeedback}
+            onOpenDisclaimer={handleOpenDisclaimer}
+          />
+        </main>
+      ) : currentPath === '/how-it-works' ? (
+        <main className="flex-1 w-full">
+          <HowItWorks
+            onBackToHome={() => navigateTo('/')}
+            onNavigate={navigateTo}
+            onOpenFeedback={handleOpenFeedback}
+          />
+        </main>
+      ) : currentPath === '/faq' ? (
+        <main className="flex-1 w-full">
+          <Faq
+            onBackToHome={() => navigateTo('/')}
+            onNavigate={navigateTo}
+            onOpenFeedback={handleOpenFeedback}
+          />
+        </main>
+      ) : currentPath === '/contact' ? (
+        <main className="flex-1 w-full">
+          <Contact
+            onBackToHome={() => navigateTo('/')}
+            onNavigate={navigateTo}
+            onOpenFeedback={handleOpenFeedback}
+          />
+        </main>
+      ) : currentPath === '/privacy-policy' ? (
         <main className="flex-1 w-full">
           <PrivacyPolicy
             onBackToHome={() => navigateTo('/')}
+            onNavigate={navigateTo}
             onOpenFeedback={handleOpenFeedback}
-            onOpenDisclaimer={() => setIsDisclaimerOpen(true)}
           />
         </main>
       ) : currentPath === '/terms-and-conditions' ? (
         <main className="flex-1 w-full">
           <TermsAndConditions
             onBackToHome={() => navigateTo('/')}
+            onNavigate={navigateTo}
             onOpenFeedback={handleOpenFeedback}
-            onOpenDisclaimer={() => setIsDisclaimerOpen(true)}
+            onOpenDisclaimer={handleOpenDisclaimer}
           />
+        </main>
+      ) : currentPath !== '/' ? (
+        <main className="flex-1 max-w-2xl w-full mx-auto px-4 py-12 sm:py-16">
+          <div className="bg-[#eef2f7] rounded-3xl p-8 sm:p-10 shadow-[10px_10px_24px_#cbd5e1,-10px_-10px_24px_#ffffff] border border-white/60 text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-[#eef2f7] shadow-[inset_3px_3px_6px_#cbd5e1,inset_-3px_-3px_6px_#ffffff] flex items-center justify-center text-indigo-600 mx-auto">
+              <AlertCircle className="w-7 h-7" />
+            </div>
+            <h1 className="text-2xl font-extrabold text-slate-800 tracking-tight">
+              Page Not Found
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+              The page you requested could not be found. Return to the homepage to look up your examination seating details or browse our informational pages.
+            </p>
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => navigateTo('/')}
+                className="px-6 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm shadow-[5px_5px_12px_#cbd5e1,-5px_-5px_12px_#ffffff] transition-all inline-flex items-center gap-2 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back to Home</span>
+              </button>
+            </div>
+          </div>
         </main>
       ) : (
         <main className="flex-1 max-w-2xl w-full mx-auto px-4 py-8 sm:py-14">
           {!searched ? (
-          /* 1. Home / Search Page */
-          <div className="space-y-8 animate-fade-in">
-            <div className="text-center space-y-2">
-              <h2 className="text-3xl sm:text-4xl font-extrabold text-slate-800 tracking-tight">
-                Find Your Seat
-              </h2>
-            </div>
+          /* 1. Home / Search Page + Publisher Informational Sections */
+          <div className="space-y-12 animate-fade-in">
+            {/* Existing Find Your Seat Utility Section */}
+            <section aria-labelledby="search-heading" className="space-y-8">
+              <div className="text-center space-y-2">
+                <h1 id="search-heading" className="text-3xl sm:text-4xl font-extrabold text-slate-800 tracking-tight">
+                  Find Your Seat
+                </h1>
+              </div>
 
-            {/* Search Card */}
-            <div className="bg-[#eef2f7] rounded-3xl p-6 sm:p-9 shadow-[10px_10px_24px_#cbd5e1,-10px_-10px_24px_#ffffff] border border-white/60">
-              <form onSubmit={handleSearch} className="space-y-5">
-                {error && (
-                  <div className="p-3.5 rounded-2xl bg-red-50 text-red-700 text-xs font-semibold flex items-center gap-2.5 border border-red-200">
-                    <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
-                    <span>{error}</span>
+              {/* Search Card */}
+              <div className="bg-[#eef2f7] rounded-3xl p-6 sm:p-9 shadow-[10px_10px_24px_#cbd5e1,-10px_-10px_24px_#ffffff] border border-white/60">
+                <form onSubmit={handleSearch} noValidate className="space-y-5">
+                  {error && (
+                    <div className="p-3.5 rounded-2xl bg-red-50 text-red-700 text-xs font-semibold flex items-center gap-2.5 border border-red-200">
+                      <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
+                      <span>{error}</span>
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    <label htmlFor="admission-number-input" className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                      Admission Number
+                    </label>
+                    <input
+                      id="admission-number-input"
+                      type="text"
+                      required
+                      value={admissionNumber}
+                      onChange={(e) => {
+                        setAdmissionNumber(e.target.value);
+                        if (error) setError(null);
+                      }}
+                      placeholder="Enter your admission number"
+                      className="w-full px-4 py-3.5 sm:py-4 rounded-2xl bg-[#eef2f7] text-slate-800 placeholder-slate-400 text-sm sm:text-base font-semibold shadow-[inset_3px_3px_6px_#cbd5e1,inset_-3px_-3px_6px_#ffffff] focus:outline-none focus:ring-2 focus:ring-indigo-500/50 transition-all font-mono tracking-wide"
+                    />
                   </div>
-                )}
 
-                <div className="space-y-2">
-                  <label htmlFor="admission-number-input" className="block text-xs font-bold uppercase tracking-wider text-slate-600">
-                    Admission Number
-                  </label>
-                  <input
-                    id="admission-number-input"
-                    type="text"
-                    required
-                    autoFocus
-                    value={admissionNumber}
-                    onChange={(e) => {
-                      setAdmissionNumber(e.target.value);
-                      if (error) setError(null);
-                    }}
-                    placeholder="Enter your admission number"
-                    className="w-full px-4 py-3.5 sm:py-4 rounded-2xl bg-[#eef2f7] text-slate-800 placeholder-slate-400 text-sm sm:text-base font-semibold shadow-[inset_3px_3px_6px_#cbd5e1,inset_-3px_-3px_6px_#ffffff] focus:outline-none focus:ring-2 focus:ring-indigo-500/50 transition-all font-mono tracking-wide"
-                  />
-                </div>
+                  <div className="pt-2">
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="w-full py-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-bold text-sm tracking-wide shadow-[6px_6px_14px_#cbd5e1,-6px_-6px_14px_#ffffff] hover:shadow-[3px_3px_8px_#cbd5e1,-3px_-3px_8px_#ffffff] transition-all flex items-center justify-center gap-2.5 disabled:opacity-70 cursor-pointer"
+                    >
+                      {loading ? (
+                        <div className="flex items-center gap-2">
+                          <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                          <span>Searching...</span>
+                        </div>
+                      ) : (
+                        <>
+                          <Search className="w-4 h-4" />
+                          <span>Find My Seat</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </form>
+              </div>
 
-                <div className="pt-2">
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="w-full py-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-bold text-sm tracking-wide shadow-[6px_6px_14px_#cbd5e1,-6px_-6px_14px_#ffffff] hover:shadow-[3px_3px_8px_#cbd5e1,-3px_-3px_8px_#ffffff] transition-all flex items-center justify-center gap-2.5 disabled:opacity-70 cursor-pointer"
-                  >
-                    {loading ? (
-                      <div className="flex items-center gap-2">
-                        <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                        <span>Searching...</span>
-                      </div>
-                    ) : (
-                      <>
-                        <Search className="w-4 h-4" />
-                        <span>Find My Seat</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </form>
-            </div>
-
-            {/* Verification Notice */}
-            <div className="text-center px-3 max-w-lg mx-auto">
-              <p className="text-xs text-slate-400 font-medium leading-relaxed">
-                Please verify your examination details against the latest official university notification. Official university instructions prevail in case of discrepancies.
-              </p>
-            </div>
+              {/* Verification Notice */}
+              <div className="text-center px-3 max-w-lg mx-auto">
+                <p className="text-xs text-slate-400 font-medium leading-relaxed">
+                  Please verify your examination details against the latest official university notification. Official university instructions prevail in case of discrepancies.
+                </p>
+              </div>
+            </section>
           </div>
         ) : (
           /* 2. Results Page */
           <div className="space-y-6 animate-fade-in">
-            {/* Actions: Search Again & Student Program/Semester */}
+            {/* Action: Search Again */}
             <div className="flex items-center justify-between gap-3">
               <button
                 onClick={handleReset}
@@ -1161,15 +1491,6 @@ export default function App() {
                 <ArrowLeft className="w-4 h-4 text-indigo-600" />
                 <span>Search Again</span>
               </button>
-
-              {programSemesterText && (
-                <div
-                  className="px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-2xl bg-[#eef2f7] shadow-[inset_2px_2px_4px_#cbd5e1,inset_-2px_-2px_4px_#ffffff] border border-white/80 text-xs font-bold tracking-tight select-none truncate max-w-[60%] sm:max-w-none text-right"
-                  title={programSemesterText}
-                >
-                  <span className="text-indigo-600 font-bold">{programSemesterText}</span>
-                </div>
-              )}
             </div>
 
             {/* Error / No Match State */}
@@ -1377,41 +1698,98 @@ export default function App() {
             </div>
           </div>
 
-          {/* Subtle Centered Footer */}
-          <div className="mt-3.5 text-center text-xs text-slate-400 font-medium flex items-center justify-center gap-2 sm:gap-2.5 flex-wrap select-none">
+          {/* Subtle Centered Footer Navigation */}
+          <nav
+            aria-label="Footer navigation"
+            className="mt-4 text-center text-xs text-slate-400 font-medium flex items-center justify-center gap-x-2.5 gap-y-1.5 flex-wrap select-none"
+          >
             <span>© 2026 Exam Seat Finder</span>
+            <span className="text-slate-300" aria-hidden="true">•</span>
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('/');
+              }}
+              className="text-slate-500 hover:text-indigo-600 underline underline-offset-4 decoration-slate-300 hover:decoration-indigo-500 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded"
+            >
+              Home
+            </a>
+            <span className="text-slate-300" aria-hidden="true">•</span>
+            <a
+              href="/about"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('/about');
+              }}
+              className="text-slate-500 hover:text-indigo-600 underline underline-offset-4 decoration-slate-300 hover:decoration-indigo-500 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded"
+            >
+              About Us
+            </a>
+            <span className="text-slate-300" aria-hidden="true">•</span>
+            <a
+              href="/how-it-works"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('/how-it-works');
+              }}
+              className="text-slate-500 hover:text-indigo-600 underline underline-offset-4 decoration-slate-300 hover:decoration-indigo-500 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded"
+            >
+              How It Works
+            </a>
+            <span className="text-slate-300" aria-hidden="true">•</span>
+            <a
+              href="/faq"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('/faq');
+              }}
+              className="text-slate-500 hover:text-indigo-600 underline underline-offset-4 decoration-slate-300 hover:decoration-indigo-500 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded"
+            >
+              FAQs
+            </a>
+            <span className="text-slate-300" aria-hidden="true">•</span>
+            <a
+              href="/contact"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('/contact');
+              }}
+              className="text-slate-500 hover:text-indigo-600 underline underline-offset-4 decoration-slate-300 hover:decoration-indigo-500 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded"
+            >
+              Contact Us
+            </a>
             <span className="text-slate-300" aria-hidden="true">•</span>
             <button
               type="button"
-              onClick={() => setIsDisclaimerOpen(true)}
+              onClick={handleOpenDisclaimer}
               className="text-slate-500 hover:text-indigo-600 underline underline-offset-4 decoration-slate-300 hover:decoration-indigo-500 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded"
             >
               Disclaimer
             </button>
             <span className="text-slate-300" aria-hidden="true">•</span>
-            <button
-              type="button"
-              onClick={() => navigateTo('/privacy-policy')}
+            <a
+              href="/privacy-policy"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('/privacy-policy');
+              }}
               className="text-slate-500 hover:text-indigo-600 underline underline-offset-4 decoration-slate-300 hover:decoration-indigo-500 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded"
             >
               Privacy Policy
-            </button>
+            </a>
             <span className="text-slate-300" aria-hidden="true">•</span>
-            <button
-              type="button"
-              onClick={() => navigateTo('/terms-and-conditions')}
+            <a
+              href="/terms-and-conditions"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('/terms-and-conditions');
+              }}
               className="text-slate-500 hover:text-indigo-600 underline underline-offset-4 decoration-slate-300 hover:decoration-indigo-500 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded"
             >
               Terms &amp; Conditions
-            </button>
-            <span className="text-slate-300" aria-hidden="true">•</span>
-            <a
-              href="mailto:examseatfinder@gmail.com"
-              className="text-slate-500 hover:text-indigo-600 underline underline-offset-4 decoration-slate-300 hover:decoration-indigo-500 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded"
-            >
-              Contact Us
             </a>
-          </div>
+          </nav>
         </div>
       </footer>
       <Analytics />
@@ -1425,11 +1803,15 @@ export default function App() {
           aria-labelledby="disclaimer-modal-title"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
-              setIsDisclaimerOpen(false);
+              handleCloseDisclaimer();
             }
           }}
         >
-          <div className="relative w-full max-w-lg bg-[#eef2f7] rounded-3xl shadow-[20px_20px_60px_#cbd5e1,-20px_-20px_60px_#ffffff] border border-white/90 p-6 sm:p-8 my-auto transition-all animate-scale-up">
+          <div
+            ref={disclaimerModalRef}
+            tabIndex={-1}
+            className="relative w-full max-w-lg bg-[#eef2f7] rounded-3xl shadow-[20px_20px_60px_#cbd5e1,-20px_-20px_60px_#ffffff] border border-white/90 p-6 sm:p-8 my-auto transition-all animate-scale-up focus:outline-none"
+          >
             {/* Modal Header */}
             <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-200/70">
               <div className="flex items-center gap-3">
@@ -1447,7 +1829,7 @@ export default function App() {
               </div>
               <button
                 type="button"
-                onClick={() => setIsDisclaimerOpen(false)}
+                onClick={handleCloseDisclaimer}
                 aria-label="Close disclaimer dialog"
                 className="w-9 h-9 rounded-xl bg-[#eef2f7] shadow-[3px_3px_6px_#cbd5e1,-3px_-3px_6px_#ffffff] hover:shadow-[inset_2px_2px_4px_#cbd5e1,inset_-2px_-2px_4px_#ffffff] active:shadow-[inset_3px_3px_6px_#cbd5e1,inset_-3px_-3px_6px_#ffffff] flex items-center justify-center text-slate-500 hover:text-slate-800 transition-all cursor-pointer"
               >
@@ -1467,7 +1849,7 @@ export default function App() {
               <div className="pt-1">
                 <button
                   type="button"
-                  onClick={() => setIsDisclaimerOpen(false)}
+                  onClick={handleCloseDisclaimer}
                   className="w-full bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-bold py-3.5 px-6 rounded-2xl shadow-[5px_5px_12px_#cbd5e1,-5px_-5px_12px_#ffffff] hover:shadow-[3px_3px_8px_#cbd5e1,-3px_-3px_8px_#ffffff] active:shadow-[inset_2px_2px_4px_rgba(0,0,0,0.2)] transition-all duration-200 text-sm cursor-pointer"
                 >
                   I Understand
@@ -1491,7 +1873,11 @@ export default function App() {
             }
           }}
         >
-          <div className="relative w-full max-w-lg bg-[#eef2f7] rounded-3xl shadow-[20px_20px_60px_#cbd5e1,-20px_-20px_60px_#ffffff] border border-white/90 p-6 sm:p-8 my-auto transition-all animate-scale-up">
+          <div
+            ref={feedbackModalRef}
+            tabIndex={-1}
+            className="relative w-full max-w-lg bg-[#eef2f7] rounded-3xl shadow-[20px_20px_60px_#cbd5e1,-20px_-20px_60px_#ffffff] border border-white/90 p-6 sm:p-8 my-auto transition-all animate-scale-up focus:outline-none"
+          >
             {/* Modal Header */}
             <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-200/70">
               <div className="flex items-center gap-3">
@@ -1500,7 +1886,7 @@ export default function App() {
                 </div>
                 <div>
                   <h2 id="feedback-modal-title" className="text-lg sm:text-xl font-bold text-slate-800 tracking-tight">
-                    Share Your Feedback
+                    Feedback &amp; Issue Reporting
                   </h2>
                   <p className="text-xs text-slate-500">
                     Your suggestions help us improve the exam portal.
@@ -1553,7 +1939,7 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              <form onSubmit={handleSubmitFeedback} className="pt-5 space-y-5">
+              <form onSubmit={handleSubmitFeedback} noValidate className="pt-5 space-y-5">
                 {/* 1-5 Star Rating */}
                 <div>
                   <div className="flex items-center justify-between mb-2">

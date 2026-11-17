@@ -3,14 +3,19 @@ import { ArrowLeft, BookOpen, AlertCircle, CheckCircle, ShieldCheck, FileText, B
 
 interface TermsAndConditionsProps {
   onBackToHome: () => void;
+  onNavigate?: (path: string) => void;
   onOpenFeedback?: () => void;
   onOpenDisclaimer?: () => void;
 }
 
-export const TermsAndConditions: React.FC<TermsAndConditionsProps> = ({ onBackToHome, onOpenFeedback, onOpenDisclaimer }) => {
+export const TermsAndConditions: React.FC<TermsAndConditionsProps> = ({
+  onBackToHome,
+  onNavigate,
+  onOpenFeedback,
+  onOpenDisclaimer,
+}) => {
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    document.title = 'Terms & Conditions | Exam Seat Finder';
   }, []);
 
   return (
@@ -32,7 +37,7 @@ export const TermsAndConditions: React.FC<TermsAndConditionsProps> = ({ onBackTo
       </div>
 
       {/* Main Document Card */}
-      <div className="bg-[#eef2f7] rounded-3xl p-6 sm:p-10 shadow-[10px_10px_24px_#cbd5e1,-10px_-10px_24px_#ffffff] border border-white/70 space-y-8">
+      <article className="bg-[#eef2f7] rounded-3xl p-6 sm:p-10 shadow-[10px_10px_24px_#cbd5e1,-10px_-10px_24px_#ffffff] border border-white/70 space-y-8">
         {/* Header Title Section */}
         <div className="border-b border-slate-200/80 pb-6 space-y-3">
           <div className="flex items-center gap-3">
@@ -44,7 +49,7 @@ export const TermsAndConditions: React.FC<TermsAndConditionsProps> = ({ onBackTo
                 Terms &amp; Conditions
               </h1>
               <p className="text-xs sm:text-sm text-slate-500 font-medium">
-                Last updated: <span className="font-semibold text-slate-700">30 October 2026</span>
+                Last updated: <span className="font-semibold text-slate-700">16 November 2026</span>
               </p>
             </div>
           </div>
@@ -190,7 +195,7 @@ export const TermsAndConditions: React.FC<TermsAndConditionsProps> = ({ onBackTo
           <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
             If you have questions regarding these Terms &amp; Conditions, need clarification on data policies, or encounter a technical discrepancy, please reach out to our team:
           </p>
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-3 pt-1">
             <a
               href="mailto:examseatfinder@gmail.com"
               className="px-4 py-2.5 rounded-xl bg-[#eef2f7] shadow-[3px_3px_8px_#cbd5e1,-3px_-3px_8px_#ffffff] hover:shadow-[inset_2px_2px_4px_#cbd5e1,inset_-2px_-2px_4px_#ffffff] text-indigo-600 hover:text-indigo-700 font-semibold text-xs sm:text-sm flex items-center gap-2 transition-all border border-white/70"
@@ -204,7 +209,7 @@ export const TermsAndConditions: React.FC<TermsAndConditionsProps> = ({ onBackTo
                 onClick={onOpenFeedback}
                 className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs sm:text-sm shadow-[3px_3px_8px_#cbd5e1,-3px_-3px_8px_#ffffff] transition-all cursor-pointer"
               >
-                Share Feedback
+                Feedback &amp; Issue Reporting
               </button>
             )}
             {onOpenDisclaimer && (
@@ -216,9 +221,21 @@ export const TermsAndConditions: React.FC<TermsAndConditionsProps> = ({ onBackTo
                 View Disclaimer
               </button>
             )}
+            {onNavigate && (
+              <a
+                href="/privacy-policy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('/privacy-policy');
+                }}
+                className="px-4 py-2.5 rounded-xl bg-[#eef2f7] hover:bg-slate-100 text-slate-600 hover:text-indigo-600 font-semibold text-xs sm:text-sm shadow-[3px_3px_8px_#cbd5e1,-3px_-3px_8px_#ffffff] transition-all border border-white/80"
+              >
+                Privacy Policy
+              </a>
+            )}
           </div>
         </section>
-      </div>
+      </article>
 
       {/* Bottom Back Button */}
       <div className="flex items-center justify-center pt-2">

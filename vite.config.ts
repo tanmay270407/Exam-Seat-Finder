@@ -12,7 +12,7 @@ export default defineConfig(({ mode }) => {
     env.GOOGLE_SCRIPT_URL ||
     process.env.VITE_GOOGLE_SCRIPT_URL ||
     process.env.GOOGLE_SCRIPT_URL ||
-    'https://script.google.com/macros/s/AKfycbzTpl0HvQBBO3_I5xjX-_6pSoYI6CvXAQEmOoSBE60XroBnIr_8TtiBdZUMm-UdqvXvmw/exec';
+    '';
 
   return {
     plugins: [react(), tailwindcss()],
@@ -24,14 +24,7 @@ export default defineConfig(({ mode }) => {
     define: {
       'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(supabaseUrl),
       'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(supabaseAnonKey),
-      'import.meta.env.SUPABASE_URL': JSON.stringify(supabaseUrl),
-      'import.meta.env.SUPABASE_ANON_KEY': JSON.stringify(supabaseAnonKey),
       'import.meta.env.VITE_GOOGLE_SCRIPT_URL': JSON.stringify(googleScriptUrl),
-      'process.env.VITE_SUPABASE_URL': JSON.stringify(supabaseUrl),
-      'process.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(supabaseAnonKey),
-      'process.env.SUPABASE_URL': JSON.stringify(supabaseUrl),
-      'process.env.SUPABASE_ANON_KEY': JSON.stringify(supabaseAnonKey),
-      'process.env.VITE_GOOGLE_SCRIPT_URL': JSON.stringify(googleScriptUrl),
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

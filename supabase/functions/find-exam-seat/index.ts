@@ -78,10 +78,23 @@ function parseExamDateParts(dateStr: string | null | undefined): { year: number;
     }
   }
 
-  // 4. Fallback to standard JavaScript Date constructor
+  // 4. Fallback to standard JavaScript Date constructor evaluated in Asia/Kolkata (IST)
   const fallback = new Date(clean);
   if (!isNaN(fallback.getTime())) {
-    return { year: fallback.getFullYear(), month: fallback.getMonth() + 1, day: fallback.getDate() };
+    const istParts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+    }).formatToParts(fallback);
+    const getPart = (type: string) =>
+      parseInt(istParts.find((p) => p.type === type)?.value || '0', 10);
+    const year = getPart('year');
+    const month = getPart('month');
+    const day = getPart('day');
+    if (year && month && day) {
+      return { year, month, day };
+    }
   }
 
   return null;
@@ -184,10 +197,10 @@ function getExamTimingWindow(
   const m = pad(dateParts.month);
   const d = pad(dateParts.day);
 
-  let startH = 9;
-  let startM = 30;
-  let endH = 11;
-  let endM = 0;
+  let startH = 0;
+  let startM = 0;
+  let endH = 23;
+  let endM = 59;
 
   if (parsedTiming) {
     startH = parsedTiming.start.hour;
@@ -219,6 +232,80 @@ function parseShiftNumber(shiftStr: string | null | undefined): number {
   if (clean.includes('shift iv') || clean === 'iv') return 4;
 
   return 999;
+}
+
+const INVALID_COURSE_CODE_WORDS = new Set([
+  'EXAM', 'EXAMS', 'EXAMINATION', 'DEBR', 'DEBARRED', 'MIDTERM', 'ENDTERM',
+  'PRACTICAL', 'THEORY', 'SEC', 'SECTION', 'SEM', 'SEMESTER', 'BATCH',
+  'YEAR', 'REGULAR', 'BACKLOG', 'REAPPEAR', 'SPECIAL', 'LAB'
+]);
+
+function cleanCourseCodeBleed(code: string): string {
+  if (!code) return code;
+  const bleedMatch = code.match(/^(?:I{2,3}|IV|VI{1,3})([A-Z]\d[A-Z0-9_-]+)$/i);
+  if (bleedMatch) {
+    return bleedMatch[1];
+  }
+  return code;
+}
+
+function isCourseCodeToken(token: string): boolean {
+  if (!token) return false;
+  const clean = token.trim();
+  if (clean.length < 4 || clean.length > 15) return false;
+  if (INVALID_COURSE_CODE_WORDS.has(clean.toUpperCase())) return false;
+  if (!/[0-9]/.test(clean) || !/[A-Za-z]/.test(clean)) return false;
+  if (/^\d{4}[-–/]\d{2,4}$/.test(clean)) return false;
+  if (/^(?:SEC|SECTION|SEM|SEMESTER|BATCH|ROOM|YEAR|PART|GROUP|GRP|SLOT|SHIFT)[-_]?[A-Z0-9]+$/i.test(clean)) {
+    return false;
+  }
+  return true;
+}
+
+function extractCourseCode(examName?: string | null): string | undefined {
+  if (!examName || typeof examName !== 'string') return undefined;
+  const raw = examName.trim();
+  if (!raw) return undefined;
+
+  if (raw.includes('&') && !raw.includes('|')) {
+    const parts = raw.split('&').map((p) => p.trim());
+    if (parts.length === 2 && isCourseCodeToken(parts[0]) && isCourseCodeToken(parts[1])) {
+      return `${cleanCourseCodeBleed(parts[0])} & ${cleanCourseCodeBleed(parts[1])}`;
+    }
+  }
+
+  if (raw.includes('|')) {
+    const segments = raw.split('|').map((s) => s.trim()).filter(Boolean);
+    for (let i = segments.length - 1; i >= 0; i--) {
+      const seg = segments[i];
+      if (isCourseCodeToken(seg)) {
+        return cleanCourseCodeBleed(seg);
+      }
+      const tokens = seg.split(/\s+/).filter(Boolean);
+      const lastToken = tokens[tokens.length - 1];
+      if (lastToken && isCourseCodeToken(lastToken)) {
+        return cleanCourseCodeBleed(lastToken);
+      }
+    }
+  }
+
+  if (isCourseCodeToken(raw)) {
+    return cleanCourseCodeBleed(raw);
+  }
+
+  const tokens = raw.split(/\s+/).filter(Boolean);
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const token = tokens[i];
+    if (isCourseCodeToken(token)) {
+      return cleanCourseCodeBleed(token);
+    }
+  }
+
+  if (!raw.includes('|') && !/\s/.test(raw) && !INVALID_COURSE_CODE_WORDS.has(raw.toUpperCase())) {
+    return cleanCourseCodeBleed(raw);
+  }
+
+  return undefined;
 }
 
 /**
@@ -316,9 +403,12 @@ function deduplicateExamRecords<T extends Record<string, any>>(records: T[]): T[
       continue;
     }
 
-    // 3. Same seat allocation on the same date and shift
-    // A student cannot be assigned to the exact same room & seat twice in the same shift on the same day.
-    const seatExamKey = (cRoom && cSeat) ? `${cAdmission}|${cDate}|${cShiftKey}|${cRoom}|${cSeat}` : null;
+    // 3. Same seat allocation on the same date and shift (skip placeholder 'TBA' room/seat values)
+    const hasConcreteRoomAndSeat =
+      Boolean(cRoom) && Boolean(cSeat) && cRoom !== 'tba' && cSeat !== 'tba';
+    const seatExamKey = hasConcreteRoomAndSeat
+      ? `${cAdmission}|${cDate}|${cShiftKey}|${cRoom}|${cSeat}`
+      : null;
     if (seatExamKey && seenSeatExam.has(seatExamKey)) {
       continue;
     }
@@ -496,7 +586,8 @@ Deno.serve(async (req: Request) => {
       },
     });
 
-    // Safe parameterized database query matching normalized uppercase admission_number using eq with 6s timeout
+    // Safe parameterized database query matching normalized admission_number case-insensitively with 6s timeout
+    const escapedAdmission = normalizedAdmission.replace(/[\\%_]/g, '\\$&');
     const abortCtrl = new AbortController();
     const queryTimeout = setTimeout(() => abortCtrl.abort(), 6000);
 
@@ -505,7 +596,7 @@ Deno.serve(async (req: Request) => {
       queryRes = await supabase
         .from('exam_seating')
         .select('id, admission_number, student_name, exam_name, exam_date, exam_time, room_no, seat_no')
-        .eq('admission_number', normalizedAdmission)
+        .ilike('admission_number', escapedAdmission)
         .abortSignal(abortCtrl.signal);
     } catch (queryErr: any) {
       clearTimeout(queryTimeout);
@@ -582,7 +673,7 @@ Deno.serve(async (req: Request) => {
         id: raw.id,
         admission_number: (raw.admission_number || '').toString().trim(),
         student_name: (raw.student_name || '').toString().trim(),
-        subject_code: examName,
+        subject_code: extractCourseCode(examName) || undefined,
         room_number: room,
         seat_number: seat,
         exam_date: examDate,
