@@ -43,8 +43,9 @@ class RootErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState
               The portal encountered an unexpected issue while loading. Please refresh the page to try again.
             </p>
             <button
+              type="button"
               onClick={() => window.location.reload()}
-              className="w-full py-3 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm transition-colors shadow-md"
+              className="w-full py-3 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm transition-colors shadow-md cursor-pointer"
             >
               Reload Portal
             </button>

@@ -47,35 +47,67 @@ function isNameMatch(inputName: string, dbName: string): boolean {
   return false;
 }
 
+// Validates real calendar dates (rejects impossible dates like 31-02-2026)
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day
+  );
+}
+
 // Parses date strings into { year, month (1-12), day }
 function parseExamDateParts(dateStr: string | null | undefined): { year: number; month: number; day: number } | null {
   if (!dateStr || typeof dateStr !== 'string') return null;
   const clean = dateStr.trim();
   if (!clean) return null;
 
-  // 1. Check YYYY-MM-DD or YYYY/MM/DD
-  const ymd = clean.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  // 1. Check YYYY-MM-DD or YYYY/MM/DD or YYYY.MM.DD
+  const ymd = clean.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
   if (ymd) {
-    return { year: Number(ymd[1]), month: Number(ymd[2]), day: Number(ymd[3]) };
+    const year = Number(ymd[1]);
+    const month = Number(ymd[2]);
+    const day = Number(ymd[3]);
+    if (isValidCalendarDate(year, month, day)) {
+      return { year, month, day };
+    }
+    return null;
   }
 
-  // 2. Check DD-MM-YYYY or DD/MM/YYYY
-  const dmy = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
-  if (dmy) {
-    return { year: Number(dmy[3]), month: Number(dmy[2]), day: Number(dmy[1]) };
-  }
-
-  // 3. Check DD-MMM-YYYY or DD MMM YYYY (e.g. 23-Oct-2026, 23 Oct 2026)
-  const dmyAlpha = clean.match(/^(\d{1,2})[-/\s]+([A-Za-z]+)[-/\s]+(\d{4})/);
+  // 2. Check DD-MMM-YYYY or DD MMM YYYY (e.g. 23-Oct-2026, 23 October 2026)
+  const dmyAlpha = clean.match(/^(\d{1,2})[-/.\s]+([A-Za-z]+)[-/.\s]+(\d{4})/);
   if (dmyAlpha) {
     const monthNames: Record<string, number> = {
       jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
       jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12
     };
     const m = monthNames[dmyAlpha[2].toLowerCase().slice(0, 3)];
-    if (m) {
-      return { year: Number(dmyAlpha[3]), month: m, day: Number(dmyAlpha[1]) };
+    const year = Number(dmyAlpha[3]);
+    const day = Number(dmyAlpha[1]);
+    if (m && isValidCalendarDate(year, m, day)) {
+      return { year, month: m, day };
     }
+    return null;
+  }
+
+  // 3. Check DD-MM-YYYY or DD/MM/YYYY or DD.MM.YYYY
+  const dmy = clean.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
+  if (dmy) {
+    const p1 = Number(dmy[1]);
+    const p2 = Number(dmy[2]);
+    const year = Number(dmy[3]);
+
+    if (p1 > 12 && p2 <= 12) {
+      return isValidCalendarDate(year, p2, p1) ? { year, month: p2, day: p1 } : null;
+    }
+    if (p2 > 12 && p1 <= 12) {
+      return isValidCalendarDate(year, p1, p2) ? { year, month: p1, day: p2 } : null;
+    }
+    // Default to DD-MM-YYYY (standard Indian convention)
+    return isValidCalendarDate(year, p2, p1) ? { year, month: p2, day: p1 } : null;
   }
 
   // 4. Fallback to standard JavaScript Date constructor evaluated in Asia/Kolkata (IST)
@@ -92,7 +124,7 @@ function parseExamDateParts(dateStr: string | null | undefined): { year: number;
     const year = getPart('year');
     const month = getPart('month');
     const day = getPart('day');
-    if (year && month && day) {
+    if (isValidCalendarDate(year, month, day)) {
       return { year, month, day };
     }
   }
@@ -226,10 +258,11 @@ function parseShiftNumber(shiftStr: string | null | undefined): number {
     return parseInt(digitMatch[0], 10);
   }
 
-  if (clean.includes('shift i') || clean.includes('morning') || clean === 'i') return 1;
-  if (clean.includes('shift ii') || clean.includes('afternoon') || clean === 'ii') return 2;
-  if (clean.includes('shift iii') || clean.includes('evening') || clean === 'iii') return 3;
-  if (clean.includes('shift iv') || clean === 'iv') return 4;
+  // Match longer Roman numerals first with word boundaries so 'shift ii/iii/iv' never match 'shift i'
+  if (/\bshift\s+iv\b/.test(clean) || clean === 'iv') return 4;
+  if (/\bshift\s+iii\b/.test(clean) || clean.includes('evening') || clean === 'iii') return 3;
+  if (/\bshift\s+ii\b/.test(clean) || clean.includes('afternoon') || clean === 'ii') return 2;
+  if (/\bshift\s+i\b/.test(clean) || clean.includes('morning') || clean === 'i') return 1;
 
   return 999;
 }
@@ -710,11 +743,8 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Deduplicate matching records to guarantee each unique exam is included exactly once
-    const uniqueMatchingRecords = deduplicateExamRecords(matchingRecords);
-
-    // Dynamically sort records by exact date & shift timing in Asia/Kolkata (IST)
-    const sortedRecords = sortExamsByDateTimeIST(uniqueMatchingRecords);
+    // Deduplicate and dynamically sort records by exact date & shift timing in Asia/Kolkata (IST)
+    const sortedRecords = sortExamsByDateTimeIST(matchingRecords);
 
     return new Response(
       JSON.stringify({

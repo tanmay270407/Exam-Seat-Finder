@@ -22,23 +22,18 @@ import {
   CheckCircle2,
   Loader2,
   ShieldAlert,
-  ChevronDown,
-  Menu
+  ChevronDown
 } from 'lucide-react';
 import { Analytics } from '@vercel/analytics/react';
-import { supabase, isKeyMaskedWithBullets } from './supabase';
+import { supabase, isKeyMaskedWithBullets, isConfigValid } from './supabase';
 import { PrivacyPolicy } from './pages/PrivacyPolicy';
 import { TermsAndConditions } from './pages/TermsAndConditions';
-import { About } from './pages/About';
-import { HowItWorks } from './pages/HowItWorks';
-import { Faq } from './pages/Faq';
-import { Contact } from './pages/Contact';
 
 const SITE_BASE_URL = 'https://www.examseatfinder.online';
 
 function normalizeRoutePath(pathname: string): string {
   if (!pathname || pathname === '/') return '/';
-  const cleaned = pathname.replace(/\/+$/, '');
+  const cleaned = pathname.replace(/\/+$/, '').toLowerCase();
   return cleaned || '/';
 }
 
@@ -47,26 +42,6 @@ const ROUTE_META: Record<string, { title: string; description: string }> = {
     title: 'Exam Seat Finder | University Examination Portal',
     description:
       'Find your examination room number, seat number, and exam schedule instantly using your admission number only.',
-  },
-  '/about': {
-    title: 'About Us | Exam Seat Finder',
-    description:
-      'Learn how Exam Seat Finder simplifies examination room and seat number lookup for university students using their admission number.',
-  },
-  '/how-it-works': {
-    title: 'How It Works | Exam Seat Finder',
-    description:
-      'Step-by-step guide to finding your examination room, seat number, course code, and shift timing on Exam Seat Finder.',
-  },
-  '/faq': {
-    title: 'Frequently Asked Questions | Exam Seat Finder',
-    description:
-      'Answers to common student questions about admission number search, missing records, verifying exam details, and reporting issues.',
-  },
-  '/contact': {
-    title: 'Contact Us | Exam Seat Finder',
-    description:
-      'Contact the Exam Seat Finder support team via email or submit feedback and seating issue reports.',
   },
   '/privacy-policy': {
     title: 'Privacy Policy | Exam Seat Finder',
@@ -307,11 +282,23 @@ function formatShiftDisplay(shift?: string, timing?: string): string {
   if (!timing) return cleanShift;
 
   let cleanTiming = timing.replace(/\s*\([^)]*excel[^)]*\)/gi, '').trim();
-  if (/09[:.]30\s*AM\s*[-–—]\s*11[:.]00\s*PM/i.test(cleanTiming)) {
-    cleanTiming = cleanTiming.replace(/11[:.]00\s*PM/i, '11:00 AM');
+  if (/\b0?9[:.]30\s*A\.?M\.?\s*(?:[-–—]|\bto\b)\s*11[:.]00\s*P\.?M\.?\b/i.test(cleanTiming)) {
+    cleanTiming = cleanTiming.replace(/11[:.]00\s*P\.?M\.?/i, '11:00 AM');
   }
 
   return `${cleanShift} (${cleanTiming})`;
+}
+
+// Validates real calendar dates (rejects impossible dates like 31-02-2026)
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day
+  );
 }
 
 // Parses date strings into { year, month (1-12), day }
@@ -326,9 +313,10 @@ function parseExamDateParts(dateStr: string | null | undefined): { year: number;
     const year = Number(ymd[1]);
     const month = Number(ymd[2]);
     const day = Number(ymd[3]);
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+    if (isValidCalendarDate(year, month, day)) {
       return { year, month, day };
     }
+    return null;
   }
 
   // 2. Check DD-MMM-YYYY or DD MMM YYYY (e.g. 23-Oct-2026, 23 October 2026)
@@ -339,9 +327,12 @@ function parseExamDateParts(dateStr: string | null | undefined): { year: number;
       jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12
     };
     const m = monthNames[dmyAlpha[2].toLowerCase().slice(0, 3)];
-    if (m) {
-      return { year: Number(dmyAlpha[3]), month: m, day: Number(dmyAlpha[1]) };
+    const year = Number(dmyAlpha[3]);
+    const day = Number(dmyAlpha[1]);
+    if (m && isValidCalendarDate(year, m, day)) {
+      return { year, month: m, day };
     }
+    return null;
   }
 
   // 3. Check DD-MM-YYYY or DD/MM/YYYY or DD.MM.YYYY
@@ -352,13 +343,13 @@ function parseExamDateParts(dateStr: string | null | undefined): { year: number;
     const year = Number(dmy[3]);
 
     if (p1 > 12 && p2 <= 12) {
-      return { year, month: p2, day: p1 };
+      return isValidCalendarDate(year, p2, p1) ? { year, month: p2, day: p1 } : null;
     }
     if (p2 > 12 && p1 <= 12) {
-      return { year, month: p1, day: p2 };
+      return isValidCalendarDate(year, p1, p2) ? { year, month: p1, day: p2 } : null;
     }
     // Default to DD-MM-YYYY (standard Indian convention)
-    return { year, month: p2, day: p1 };
+    return isValidCalendarDate(year, p2, p1) ? { year, month: p2, day: p1 } : null;
   }
 
   // 4. Fallback to Date constructor evaluated in Asia/Kolkata (IST)
@@ -375,7 +366,7 @@ function parseExamDateParts(dateStr: string | null | undefined): { year: number;
     const year = getPart('year');
     const month = getPart('month');
     const day = getPart('day');
-    if (year && month && day) {
+    if (isValidCalendarDate(year, month, day)) {
       return { year, month, day };
     }
   }
@@ -404,10 +395,11 @@ function parseShiftNumber(shiftStr: string | null | undefined): number {
     return parseInt(digitMatch[0], 10);
   }
 
-  if (clean.includes('shift i') || clean.includes('morning') || clean === 'i') return 1;
-  if (clean.includes('shift ii') || clean.includes('afternoon') || clean === 'ii') return 2;
-  if (clean.includes('shift iii') || clean.includes('evening') || clean === 'iii') return 3;
-  if (clean.includes('shift iv') || clean === 'iv') return 4;
+  // Match longer Roman numerals first with word boundaries so 'shift ii/iii/iv' never match 'shift i'
+  if (/\bshift\s+iv\b/.test(clean) || clean === 'iv') return 4;
+  if (/\bshift\s+iii\b/.test(clean) || clean.includes('evening') || clean === 'iii') return 3;
+  if (/\bshift\s+ii\b/.test(clean) || clean.includes('afternoon') || clean === 'ii') return 2;
+  if (/\bshift\s+i\b/.test(clean) || clean.includes('morning') || clean === 'i') return 1;
 
   return 999;
 }
@@ -665,9 +657,7 @@ export default function App() {
   const [searched, setSearched] = useState(false);
   const [isPastExamsExpanded, setIsPastExamsExpanded] = useState(false);
 
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-
-  // Path Routing State for /, /about, /how-it-works, /faq, /contact, /privacy-policy, /terms-and-conditions
+  // Path Routing State for /, /privacy-policy, /terms-and-conditions
   const [currentPath, setCurrentPath] = useState<string>(() => {
     if (typeof window !== 'undefined') {
       return normalizeRoutePath(window.location.pathname || '/');
@@ -675,16 +665,38 @@ export default function App() {
     return '/';
   });
 
+  // Active request refs for cancellation on reset, navigation, or unmount
+  const searchAbortCtrlRef = useRef<AbortController | null>(null);
+  const activeSearchIdRef = useRef<number>(0);
+  const feedbackAbortCtrlRef = useRef<AbortController | null>(null);
+
+  const cancelActiveSearch = () => {
+    activeSearchIdRef.current += 1;
+    if (searchAbortCtrlRef.current) {
+      searchAbortCtrlRef.current.abort();
+      searchAbortCtrlRef.current = null;
+    }
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      activeSearchIdRef.current += 1;
+      searchAbortCtrlRef.current?.abort();
+      feedbackAbortCtrlRef.current?.abort();
+    };
+  }, []);
+
   useEffect(() => {
     const handlePopState = () => {
       const nextPath = normalizeRoutePath(window.location.pathname || '/');
+      cancelActiveSearch();
       if (nextPath === '/') {
         setSearched(false);
         setRecords(null);
         setError(null);
         setIsPastExamsExpanded(false);
       }
-      setIsMobileMenuOpen(false);
       setCurrentPath(nextPath);
       window.scrollTo({ top: 0, behavior: 'auto' });
     };
@@ -726,7 +738,7 @@ export default function App() {
 
   const navigateTo = (path: string) => {
     const normalized = normalizeRoutePath(path);
-    setIsMobileMenuOpen(false);
+    cancelActiveSearch();
     if (normalized === '/') {
       setSearched(false);
       setRecords(null);
@@ -757,15 +769,21 @@ export default function App() {
   // Disclaimer Modal State
   const [isDisclaimerOpen, setIsDisclaimerOpen] = useState(false);
 
-  // Modal Accessibility Refs
+  // Modal Accessibility Refs & Live State Refs (avoid tearing down focus trap during submit)
   const disclaimerModalRef = useRef<HTMLDivElement | null>(null);
   const feedbackModalRef = useRef<HTMLDivElement | null>(null);
   const lastFocusedElementRef = useRef<HTMLElement | null>(null);
+  const submittingFeedbackRef = useRef<boolean>(false);
+  const feedbackSuccessRef = useRef<boolean>(false);
+
+  submittingFeedbackRef.current = submittingFeedback;
+  feedbackSuccessRef.current = feedbackSuccess;
 
   const handleOpenDisclaimer = () => {
-    if (typeof document !== 'undefined') {
+    if (typeof document !== 'undefined' && !isDisclaimerOpen && !isFeedbackOpen) {
       lastFocusedElementRef.current = document.activeElement as HTMLElement | null;
     }
+    setIsFeedbackOpen(false);
     setIsDisclaimerOpen(true);
   };
 
@@ -785,21 +803,22 @@ export default function App() {
   };
 
   const handleOpenFeedback = () => {
-    if (typeof document !== 'undefined') {
+    if (typeof document !== 'undefined' && !isFeedbackOpen && !isDisclaimerOpen) {
       lastFocusedElementRef.current = document.activeElement as HTMLElement | null;
     }
-    if (feedbackSuccess) {
+    if (feedbackSuccessRef.current) {
       handleResetFeedbackForm();
     } else {
       setFeedbackError(null);
     }
+    setIsDisclaimerOpen(false);
     setIsFeedbackOpen(true);
   };
 
   const handleCloseFeedback = () => {
-    if (submittingFeedback) return;
+    if (submittingFeedbackRef.current) return;
     setIsFeedbackOpen(false);
-    if (feedbackSuccess) {
+    if (feedbackSuccessRef.current) {
       handleResetFeedbackForm();
     }
   };
@@ -837,7 +856,7 @@ export default function App() {
       if (e.key === 'Escape') {
         if (isDisclaimerOpen) {
           handleCloseDisclaimer();
-        } else if (isFeedbackOpen && !submittingFeedback) {
+        } else if (isFeedbackOpen && !submittingFeedbackRef.current) {
           handleCloseFeedback();
         }
         return;
@@ -873,7 +892,7 @@ export default function App() {
         window.setTimeout(() => targetToRestore.focus(), 0);
       }
     };
-  }, [isFeedbackOpen, isDisclaimerOpen, submittingFeedback]);
+  }, [isFeedbackOpen, isDisclaimerOpen]);
 
   const handleSubmitFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -924,6 +943,15 @@ export default function App() {
     setSubmittingFeedback(true);
     setFeedbackError(null);
 
+    feedbackAbortCtrlRef.current?.abort();
+    const feedbackAbortCtrl = new AbortController();
+    feedbackAbortCtrlRef.current = feedbackAbortCtrl;
+    let didTimeout = false;
+    const feedbackTimeoutId = setTimeout(() => {
+      didTimeout = true;
+      feedbackAbortCtrl.abort();
+    }, 12000);
+
     try {
       const response = await fetch(scriptUrl, {
         method: 'POST',
@@ -934,10 +962,11 @@ export default function App() {
           rating: feedbackRating,
           category: feedbackCategory,
           comments: trimmedComments,
-          name: feedbackName.trim() || null,
+          name: trimmedName || null,
           email: feedbackCategory === 'Report an Issue' ? trimmedEmail : null,
         }),
         redirect: 'follow',
+        signal: feedbackAbortCtrl.signal,
       });
 
       if (!response.ok) {
@@ -945,17 +974,19 @@ export default function App() {
       }
 
       const resultText = await response.text();
+      const trimmedResult = resultText.trim();
       let isSaved = false;
 
       try {
-        const resultJson = JSON.parse(resultText);
+        const resultJson = JSON.parse(trimmedResult);
         isSaved =
           resultJson?.status === 'success' ||
           resultJson?.result === 'success' ||
           resultJson?.ok === true ||
           resultJson?.success === true;
       } catch {
-        isSaved = /success|ok/i.test(resultText);
+        const looksLikeHtml = /<!doctype|<html|<head|<body/i.test(trimmedResult);
+        isSaved = !looksLikeHtml && /\b(?:success|ok)\b/i.test(trimmedResult);
       }
 
       if (!isSaved) {
@@ -967,15 +998,26 @@ export default function App() {
       setFeedbackSuccess(true);
       setFeedbackError(null);
     } catch (err: any) {
+      if (feedbackAbortCtrl.signal.aborted && !didTimeout) {
+        return;
+      }
       console.error('Feedback error:', err);
-      setFeedbackError('Unable to submit feedback right now. Please try again.');
+      setFeedbackError(
+        didTimeout
+          ? 'Feedback submission timed out. Please try again in a few moments.'
+          : 'Unable to submit feedback right now. Please try again.'
+      );
     } finally {
+      clearTimeout(feedbackTimeoutId);
+      if (feedbackAbortCtrlRef.current === feedbackAbortCtrl) {
+        feedbackAbortCtrlRef.current = null;
+      }
       setSubmittingFeedback(false);
     }
   };
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSearch = async (e?: React.SyntheticEvent) => {
+    e?.preventDefault();
     // Prevent duplicate concurrent searches
     if (loading) return;
 
@@ -987,7 +1029,17 @@ export default function App() {
 
     if (isKeyMaskedWithBullets) {
       setError(
-        'Configuration Error: Your Supabase Anon Key in Vercel contains masked bullet characters (••••••••). In Supabase Dashboard > Project Settings > API, click the Copy button next to the "anon public" key, paste it into Vercel Environment Variables as VITE_SUPABASE_ANON_KEY, and redeploy.'
+        'Configuration Error: Your Supabase Anon Key contains masked bullet characters (••••••••). In Supabase Dashboard > Project Settings > API, click the Copy button next to the "anon public" key, paste it into your deployment environment variables as VITE_SUPABASE_ANON_KEY, and redeploy.'
+      );
+      setRecords([]);
+      setLoading(false);
+      setSearched(true);
+      return;
+    }
+
+    if (!isConfigValid) {
+      setError(
+        'Configuration Error: Supabase database credentials are missing. Please configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your deployment environment variables.'
       );
       setRecords([]);
       setLoading(false);
@@ -1000,11 +1052,19 @@ export default function App() {
     setRecords(null);
     setIsPastExamsExpanded(false);
 
-    // Active AbortController with 8-second client-side timeout
+    // Active AbortController with 8-second client-side timeout and cancellation tracking
+    searchAbortCtrlRef.current?.abort();
     const searchAbortCtrl = new AbortController();
+    searchAbortCtrlRef.current = searchAbortCtrl;
+    const searchId = ++activeSearchIdRef.current;
+    let didTimeout = false;
     const clientTimeoutId = setTimeout(() => {
+      didTimeout = true;
       searchAbortCtrl.abort();
     }, 8000);
+
+    const isStaleOrCancelled = () =>
+      activeSearchIdRef.current !== searchId || (searchAbortCtrl.signal.aborted && !didTimeout);
 
     try {
       let fetchedRecords: ExamRecord[] | null = null;
@@ -1031,6 +1091,8 @@ export default function App() {
         lastErrorMessage = directErr?.message || '';
       }
 
+      if (isStaleOrCancelled()) return;
+
       // Secondary Strategy: Supabase Edge Function fallback if direct query failed or returned an error
       if (fetchedRecords === null && !searchAbortCtrl.signal.aborted) {
         try {
@@ -1056,23 +1118,23 @@ export default function App() {
         }
       }
 
+      if (isStaleOrCancelled()) return;
+
       // Process retrieved records or display appropriate feedback
       if (fetchedRecords !== null) {
         if (fetchedRecords.length === 0) {
           setError('No matching record found. Please verify your admission number.');
           setRecords([]);
         } else {
-          // Deduplicate records to ensure each unique exam is rendered exactly once
-          const uniqueRecords = deduplicateExamRecords(fetchedRecords);
-          // Sort in frontend using live IST date & shift timings
-          const sortedRecords = sortExamsByDateTimeIST(uniqueRecords);
+          // Deduplicate and sort in frontend using live IST date & shift timings
+          const sortedRecords = sortExamsByDateTimeIST(fetchedRecords);
           setRecords(sortedRecords);
           setError(null);
         }
       } else {
         setRecords([]);
         const isTimeout =
-          searchAbortCtrl.signal.aborted ||
+          didTimeout ||
           lastErrorMessage.toLowerCase().includes('timeout') ||
           lastErrorMessage.toLowerCase().includes('522');
 
@@ -1086,15 +1148,17 @@ export default function App() {
           lastErrorMessage.toLowerCase().includes('jwt')
         ) {
           setError(
-            'Unable to connect to the database. Please verify your Supabase API credentials in Vercel Environment Variables.'
+            'Unable to connect to the database. Please verify your Supabase API credentials in your deployment environment variables.'
           );
         } else {
           setError(lastErrorMessage || 'Unable to search right now. Please try again.');
         }
       }
     } catch (err: any) {
+      if (isStaleOrCancelled()) return;
+
       const isTimeout =
-        searchAbortCtrl.signal.aborted ||
+        didTimeout ||
         String(err?.message || '').toLowerCase().includes('abort') ||
         String(err?.message || '').toLowerCase().includes('timeout');
 
@@ -1105,14 +1169,19 @@ export default function App() {
       );
       setRecords([]);
     } finally {
-      // Guaranteed: clear timer, terminate loading, and set searched flag
       clearTimeout(clientTimeoutId);
-      setLoading(false);
-      setSearched(true);
+      if (searchAbortCtrlRef.current === searchAbortCtrl) {
+        searchAbortCtrlRef.current = null;
+      }
+      if (!isStaleOrCancelled()) {
+        setLoading(false);
+        setSearched(true);
+      }
     }
   };
 
   const handleReset = () => {
+    cancelActiveSearch();
     setAdmissionNumber('');
     setRecords(null);
     setSearched(false);
@@ -1216,6 +1285,7 @@ export default function App() {
           <a
             href="/"
             onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
               e.preventDefault();
               navigateTo('/');
             }}
@@ -1232,142 +1302,26 @@ export default function App() {
             </div>
           </a>
 
-          {/* Desktop Navigation Links */}
-          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-4 text-xs font-semibold">
-            {[
-              { label: 'Home', path: '/' },
-              { label: 'About Us', path: '/about' },
-              { label: 'How It Works', path: '/how-it-works' },
-              { label: 'FAQs', path: '/faq' },
-              { label: 'Contact', path: '/contact' },
-            ].map((item) => {
-              const isActive = currentPath === item.path;
-              return (
-                <a
-                  key={item.path}
-                  href={item.path}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigateTo(item.path);
-                  }}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`transition-colors whitespace-nowrap px-1.5 py-1 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 ${
-                    isActive
-                      ? 'text-indigo-600 font-bold'
-                      : 'text-slate-600 hover:text-indigo-600'
-                  }`}
-                >
-                  {item.label}
-                </a>
-              );
-            })}
-          </nav>
-
-          {/* Feedback & Issue Reporting Button + Mobile Menu Toggle */}
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleOpenFeedback}
-              className="group flex items-center gap-2 sm:gap-2.5 px-3 py-2 sm:px-4 sm:py-2.5 rounded-2xl bg-[#eef2f7] shadow-[4px_4px_8px_#cbd5e1,-4px_-4px_8px_#ffffff] hover:shadow-[inset_2px_2px_4px_#cbd5e1,inset_-2px_-2px_4px_#ffffff] active:shadow-[inset_3px_3px_6px_#cbd5e1,inset_-3px_-3px_6px_#ffffff] border border-white/80 transition-all duration-200 text-slate-700 hover:text-indigo-600 cursor-pointer shrink-0"
-              title="Feedback & Issue Reporting"
-              aria-label="Feedback & Issue Reporting"
-            >
-              <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform shadow-[inset_1px_1px_2px_rgba(255,255,255,0.9)] shrink-0">
-                <MessageSquarePlus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              </div>
-              <span className="text-xs sm:text-sm font-semibold tracking-tight whitespace-nowrap">
-                Feedback &amp; Issue Reporting
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsMobileMenuOpen((prev) => !prev)}
-              aria-expanded={isMobileMenuOpen}
-              aria-controls="mobile-primary-nav"
-              aria-label={isMobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-              className="md:hidden w-10 h-10 rounded-2xl bg-[#eef2f7] shadow-[4px_4px_8px_#cbd5e1,-4px_-4px_8px_#ffffff] hover:shadow-[inset_2px_2px_4px_#cbd5e1,inset_-2px_-2px_4px_#ffffff] border border-white/80 flex items-center justify-center text-slate-700 hover:text-indigo-600 transition-all cursor-pointer shrink-0"
-            >
-              {isMobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
-            </button>
-          </div>
-        </div>
-
-        {/* Mobile Navigation Drawer */}
-        {isMobileMenuOpen && (
-          <nav
-            id="mobile-primary-nav"
-            aria-label="Mobile navigation"
-            className="md:hidden border-t border-slate-200/70 bg-[#eef2f7] px-4 py-3 animate-fade-in"
+          {/* Feedback & Issue Reporting Button */}
+          <button
+            type="button"
+            onClick={handleOpenFeedback}
+            className="group flex items-center gap-2 sm:gap-2.5 px-3 py-2 sm:px-4 sm:py-2.5 rounded-2xl bg-[#eef2f7] shadow-[4px_4px_8px_#cbd5e1,-4px_-4px_8px_#ffffff] hover:shadow-[inset_2px_2px_4px_#cbd5e1,inset_-2px_-2px_4px_#ffffff] active:shadow-[inset_3px_3px_6px_#cbd5e1,inset_-3px_-3px_6px_#ffffff] border border-white/80 transition-all duration-200 text-slate-700 hover:text-indigo-600 cursor-pointer shrink-0"
+            title="Feedback & Issue Reporting"
+            aria-label="Feedback & Issue Reporting"
           >
-            <div className="max-w-4xl mx-auto grid grid-cols-2 gap-2">
-              {[
-                { label: 'Home', path: '/' },
-                { label: 'About Us', path: '/about' },
-                { label: 'How It Works', path: '/how-it-works' },
-                { label: 'FAQs', path: '/faq' },
-                { label: 'Contact', path: '/contact' },
-              ].map((item) => {
-                const isActive = currentPath === item.path;
-                return (
-                  <a
-                    key={item.path}
-                    href={item.path}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigateTo(item.path);
-                    }}
-                    aria-current={isActive ? 'page' : undefined}
-                    className={`px-3 py-2 rounded-xl text-xs font-semibold transition-all text-center ${
-                      isActive
-                        ? 'bg-[#eef2f7] text-indigo-600 font-bold shadow-[inset_2px_2px_4px_#cbd5e1,inset_-2px_-2px_4px_#ffffff] border border-indigo-200/60'
-                        : 'bg-[#eef2f7] text-slate-600 hover:text-indigo-600 shadow-[3px_3px_6px_#cbd5e1,-3px_-3px_6px_#ffffff] border border-white/70'
-                    }`}
-                  >
-                    {item.label}
-                  </a>
-                );
-              })}
+            <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center group-hover:scale-110 transition-transform shadow-[inset_1px_1px_2px_rgba(255,255,255,0.9)] shrink-0">
+              <MessageSquarePlus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
-          </nav>
-        )}
+            <span className="text-xs sm:text-sm font-semibold tracking-tight whitespace-nowrap">
+              Feedback &amp; Issue Reporting
+            </span>
+          </button>
+        </div>
       </header>
 
       {/* Main Content */}
-      {currentPath === '/about' ? (
-        <main className="flex-1 w-full">
-          <About
-            onBackToHome={() => navigateTo('/')}
-            onNavigate={navigateTo}
-            onOpenFeedback={handleOpenFeedback}
-            onOpenDisclaimer={handleOpenDisclaimer}
-          />
-        </main>
-      ) : currentPath === '/how-it-works' ? (
-        <main className="flex-1 w-full">
-          <HowItWorks
-            onBackToHome={() => navigateTo('/')}
-            onNavigate={navigateTo}
-            onOpenFeedback={handleOpenFeedback}
-          />
-        </main>
-      ) : currentPath === '/faq' ? (
-        <main className="flex-1 w-full">
-          <Faq
-            onBackToHome={() => navigateTo('/')}
-            onNavigate={navigateTo}
-            onOpenFeedback={handleOpenFeedback}
-          />
-        </main>
-      ) : currentPath === '/contact' ? (
-        <main className="flex-1 w-full">
-          <Contact
-            onBackToHome={() => navigateTo('/')}
-            onNavigate={navigateTo}
-            onOpenFeedback={handleOpenFeedback}
-          />
-        </main>
-      ) : currentPath === '/privacy-policy' ? (
+      {currentPath === '/privacy-policy' ? (
         <main className="flex-1 w-full">
           <PrivacyPolicy
             onBackToHome={() => navigateTo('/')}
@@ -1394,7 +1348,7 @@ export default function App() {
               Page Not Found
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
-              The page you requested could not be found. Return to the homepage to look up your examination seating details or browse our informational pages.
+              The page you requested could not be found. Return to the homepage to look up your examination seating details.
             </p>
             <div className="pt-2">
               <button
@@ -1411,9 +1365,8 @@ export default function App() {
       ) : (
         <main className="flex-1 max-w-2xl w-full mx-auto px-4 py-8 sm:py-14">
           {!searched ? (
-          /* 1. Home / Search Page + Publisher Informational Sections */
-          <div className="space-y-12 animate-fade-in">
-            {/* Existing Find Your Seat Utility Section */}
+          /* 1. Home / Search Page */
+          <div className="space-y-8 animate-fade-in">
             <section aria-labelledby="search-heading" className="space-y-8">
               <div className="text-center space-y-2">
                 <h1 id="search-heading" className="text-3xl sm:text-4xl font-extrabold text-slate-800 tracking-tight">
@@ -1485,6 +1438,7 @@ export default function App() {
             {/* Action: Search Again */}
             <div className="flex items-center justify-between gap-3">
               <button
+                type="button"
                 onClick={handleReset}
                 className="px-4 py-2.5 rounded-2xl bg-[#eef2f7] shadow-[5px_5px_10px_#cbd5e1,-5px_-5px_10px_#ffffff] hover:shadow-[2px_2px_5px_#cbd5e1,-2px_-2px_5px_#ffffff] text-slate-700 font-semibold text-xs flex items-center gap-2 transition-all cursor-pointer"
               >
@@ -1504,7 +1458,8 @@ export default function App() {
                 </p>
                 <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
                   <button
-                    onClick={(e) => handleSearch(e)}
+                    type="button"
+                    onClick={() => handleSearch()}
                     disabled={loading}
                     className="px-5 py-2.5 rounded-2xl bg-indigo-600 text-white font-bold text-xs shadow-[4px_4px_8px_#cbd5e1,-4px_-4px_8px_#ffffff] hover:bg-indigo-700 disabled:opacity-60 transition-all cursor-pointer flex items-center gap-2"
                   >
@@ -1516,6 +1471,7 @@ export default function App() {
                     <span>{loading ? 'Retrying...' : 'Retry Search'}</span>
                   </button>
                   <button
+                    type="button"
                     onClick={handleReset}
                     className="px-5 py-2.5 rounded-2xl bg-[#eef2f7] text-slate-700 font-semibold text-xs shadow-[4px_4px_8px_#cbd5e1,-4px_-4px_8px_#ffffff] hover:shadow-[2px_2px_4px_#cbd5e1,-2px_-2px_4px_#ffffff] transition-all cursor-pointer flex items-center gap-2"
                   >
@@ -1597,6 +1553,7 @@ export default function App() {
                             id="past-exams-container"
                             role="region"
                             aria-labelledby="past-exams-toggle"
+                            aria-hidden={!isPastExamsExpanded}
                             className={`transition-all duration-300 ease-in-out print:!block print:!opacity-100 print:!max-h-none print:!mt-5 ${
                               isPastExamsExpanded
                                 ? 'opacity-100 max-h-[5000px] mt-5 overflow-visible'
@@ -1705,61 +1662,6 @@ export default function App() {
           >
             <span>© 2026 Exam Seat Finder</span>
             <span className="text-slate-300" aria-hidden="true">•</span>
-            <a
-              href="/"
-              onClick={(e) => {
-                e.preventDefault();
-                navigateTo('/');
-              }}
-              className="text-slate-500 hover:text-indigo-600 underline underline-offset-4 decoration-slate-300 hover:decoration-indigo-500 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded"
-            >
-              Home
-            </a>
-            <span className="text-slate-300" aria-hidden="true">•</span>
-            <a
-              href="/about"
-              onClick={(e) => {
-                e.preventDefault();
-                navigateTo('/about');
-              }}
-              className="text-slate-500 hover:text-indigo-600 underline underline-offset-4 decoration-slate-300 hover:decoration-indigo-500 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded"
-            >
-              About Us
-            </a>
-            <span className="text-slate-300" aria-hidden="true">•</span>
-            <a
-              href="/how-it-works"
-              onClick={(e) => {
-                e.preventDefault();
-                navigateTo('/how-it-works');
-              }}
-              className="text-slate-500 hover:text-indigo-600 underline underline-offset-4 decoration-slate-300 hover:decoration-indigo-500 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded"
-            >
-              How It Works
-            </a>
-            <span className="text-slate-300" aria-hidden="true">•</span>
-            <a
-              href="/faq"
-              onClick={(e) => {
-                e.preventDefault();
-                navigateTo('/faq');
-              }}
-              className="text-slate-500 hover:text-indigo-600 underline underline-offset-4 decoration-slate-300 hover:decoration-indigo-500 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded"
-            >
-              FAQs
-            </a>
-            <span className="text-slate-300" aria-hidden="true">•</span>
-            <a
-              href="/contact"
-              onClick={(e) => {
-                e.preventDefault();
-                navigateTo('/contact');
-              }}
-              className="text-slate-500 hover:text-indigo-600 underline underline-offset-4 decoration-slate-300 hover:decoration-indigo-500 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded"
-            >
-              Contact Us
-            </a>
-            <span className="text-slate-300" aria-hidden="true">•</span>
             <button
               type="button"
               onClick={handleOpenDisclaimer}
@@ -1771,6 +1673,7 @@ export default function App() {
             <a
               href="/privacy-policy"
               onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                 e.preventDefault();
                 navigateTo('/privacy-policy');
               }}
@@ -1782,12 +1685,20 @@ export default function App() {
             <a
               href="/terms-and-conditions"
               onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                 e.preventDefault();
                 navigateTo('/terms-and-conditions');
               }}
               className="text-slate-500 hover:text-indigo-600 underline underline-offset-4 decoration-slate-300 hover:decoration-indigo-500 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded"
             >
               Terms &amp; Conditions
+            </a>
+            <span className="text-slate-300" aria-hidden="true">•</span>
+            <a
+              href="mailto:examseatfinder@gmail.com"
+              className="text-slate-500 hover:text-indigo-600 underline underline-offset-4 decoration-slate-300 hover:decoration-indigo-500 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded"
+            >
+              Contact Us
             </a>
           </nav>
         </div>

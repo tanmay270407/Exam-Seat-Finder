@@ -101,7 +101,7 @@ export const PrivacyPolicy: React.FC<PrivacyPolicyProps> = ({
             <div className="p-3.5 rounded-xl bg-[#eef2f7] shadow-[inset_1px_1px_3px_#cbd5e1,inset_-1px_-1px_3px_#ffffff] text-xs sm:text-sm space-y-1">
               <span className="font-bold text-slate-800 block">C. Standard Hosting &amp; Aggregate Analytics Data</span>
               <p className="text-slate-600 leading-relaxed">
-                Our hosting provider (Vercel) and Vercel Analytics automatically process standard web request metadata such as page paths, referrer headers, device/browser type, and general geographic region in aggregate form to keep the website reliable and measure page performance.
+                Our cloud hosting infrastructure (Cloudflare Workers &amp; Pages) and Vercel Analytics automatically process standard web request metadata such as page paths, referrer headers, device/browser type, and general geographic region in aggregate form to keep the website reliable and measure page performance.
               </p>
             </div>
           </div>
@@ -146,7 +146,7 @@ export const PrivacyPolicy: React.FC<PrivacyPolicyProps> = ({
               </p>
             </div>
             <div className="p-3.5 rounded-2xl bg-[#eef2f7] shadow-[3px_3px_8px_#cbd5e1,-3px_-3px_8px_#ffffff] border border-white/70 space-y-1">
-              <span className="font-bold text-slate-800 text-xs block">Vercel Hosting &amp; Vercel Analytics</span>
+              <span className="font-bold text-slate-800 text-xs block">Cloudflare Hosting &amp; Vercel Analytics</span>
               <p className="text-slate-500 text-xs leading-relaxed">
                 Serves the web application over HTTPS and collects privacy-focused aggregate traffic and performance metrics.
               </p>
@@ -253,6 +253,7 @@ export const PrivacyPolicy: React.FC<PrivacyPolicyProps> = ({
               <a
                 href="/terms-and-conditions"
                 onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                   e.preventDefault();
                   onNavigate('/terms-and-conditions');
                 }}

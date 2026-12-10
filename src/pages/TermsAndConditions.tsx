@@ -225,6 +225,7 @@ export const TermsAndConditions: React.FC<TermsAndConditionsProps> = ({
               <a
                 href="/privacy-policy"
                 onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                   e.preventDefault();
                   onNavigate('/privacy-policy');
                 }}

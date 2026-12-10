@@ -18,26 +18,6 @@ const PRODUCTION_ROUTES: Record<string, { title: string; description: string }> 
     description:
       'Find your examination room number, seat number, and exam schedule instantly using your admission number only.',
   },
-  '/about': {
-    title: 'About Us | Exam Seat Finder',
-    description:
-      'Learn how Exam Seat Finder simplifies examination room and seat number lookup for university students using their admission number.',
-  },
-  '/how-it-works': {
-    title: 'How It Works | Exam Seat Finder',
-    description:
-      'Step-by-step guide to finding your examination room, seat number, course code, and shift timing on Exam Seat Finder.',
-  },
-  '/faq': {
-    title: 'Frequently Asked Questions | Exam Seat Finder',
-    description:
-      'Answers to common student questions about admission number search, missing records, verifying exam details, and reporting issues.',
-  },
-  '/contact': {
-    title: 'Contact Us | Exam Seat Finder',
-    description:
-      'Contact the Exam Seat Finder support team via email or submit feedback and seating issue reports.',
-  },
   '/privacy-policy': {
     title: 'Privacy Policy | Exam Seat Finder',
     description:
@@ -59,7 +39,7 @@ function escapeHtmlAttr(str: string): string {
 }
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 async function start() {
   if (process.env.NODE_ENV !== 'production') {
@@ -81,7 +61,7 @@ async function start() {
       : '';
 
     app.get('*', (req, res) => {
-      const cleanPath = (req.path || '/').replace(/\/+$/, '') || '/';
+      const cleanPath = ((req.path || '/').replace(/\/+$/, '') || '/').toLowerCase();
       const lastSegment = cleanPath.split('/').pop() || '';
       const looksLikeStaticAsset =
         cleanPath.startsWith('/assets/') ||
@@ -104,36 +84,43 @@ async function start() {
         routeMeta?.description || PRODUCTION_ROUTES['/'].description
       );
 
-      const injectedHtml = baseHtml
+      let injectedHtml = baseHtml
         .replace(/<title>.*?<\/title>/, `<title>${title}</title>`)
         .replace(
-          /<meta name="description" content="[^"]*"\s*\/>/,
+          /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/,
           `<meta name="description" content="${description}" />`
         )
         .replace(
-          /<link rel="canonical" href="[^"]*"\s*\/>/,
+          /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/,
           `<link rel="canonical" href="${canonicalUrl}" />`
         )
         .replace(
-          /<meta property="og:url" content="[^"]*"\s*\/>/,
+          /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/,
           `<meta property="og:url" content="${canonicalUrl}" />`
         )
         .replace(
-          /<meta property="og:title" content="[^"]*"\s*\/>/,
+          /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/,
           `<meta property="og:title" content="${title}" />`
         )
         .replace(
-          /<meta property="og:description" content="[^"]*"\s*\/>/,
+          /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/,
           `<meta property="og:description" content="${description}" />`
         )
         .replace(
-          /<meta name="twitter:title" content="[^"]*"\s*\/>/,
+          /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/,
           `<meta name="twitter:title" content="${title}" />`
         )
         .replace(
-          /<meta name="twitter:description" content="[^"]*"\s*\/>/,
+          /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/,
           `<meta name="twitter:description" content="${description}" />`
         );
+
+      if (!routeMeta) {
+        injectedHtml = injectedHtml.replace(
+          '</head>',
+          '    <meta name="robots" content="noindex, nofollow" />\n  </head>'
+        );
+      }
 
       return res.status(routeMeta ? 200 : 404).type('text/html').send(injectedHtml);
     });
